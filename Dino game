@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dino Dash — Enhanced Runner</title>
+  <style>
+    :root{
+      --bg:#0e0f12; --fg:#e7e7ea; --muted:#8a8fa3; --accent:#5eead4; --danger:#ff6b6b; --gold:#f6c453;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;}
+    body{
+      margin:0; font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,Apple Color Emoji,Segoe UI Emoji;
+      background:linear-gradient(180deg,#0b0c10,#0e0f12 40%,#14161b);
+      color:var(--fg); display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px;
+    }
+    .wrap{width:min(960px,95vw);}
+    #game{width:100%; height:420px; background:#1a1d25; border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.35); position:relative; overflow:hidden;}
+    canvas{display:block; width:100%; height:100%;}
+    .hud{position:absolute; inset:0; pointer-events:none; font-weight:600;}
+    .row{position:absolute; left:14px; top:10px; display:flex; gap:16px; align-items:center}
+    .row .tag{background:rgba(255,255,255,.08); padding:6px 10px; border-radius:12px; font-size:12px; letter-spacing:.2px}
+    .score{position:absolute; right:14px; top:10px; background:rgba(255,255,255,.08); padding:6px 10px; border-radius:12px; font-size:13px}
+    .powerups{position:absolute; left:14px; bottom:10px; display:flex; gap:8px}
+    .pu{pointer-events:none; padding:6px 10px; border-radius:12px; font-size:12px; background:rgba(255,255,255,.08);}
+    .center{position:absolute; inset:0; display:flex; align-items:center; justify-content:center}
+    .btns{display:flex; gap:10px; flex-wrap:wrap;}
+    button{appearance:none; border:none; cursor:pointer; padding:10px 14px; border-radius:12px; font-weight:700; letter-spacing:.3px}
+    .primary{background:var(--accent); color:#05241f}
+    .ghost{background:transparent; color:var(--fg); border:1px dashed rgba(255,255,255,.25)}
+    .shop{position:absolute; inset:0; background:rgba(10,12,16,.85); backdrop-filter: blur(6px); display:none; align-items:center; justify-content:center}
+    .card{width:min(720px,92vw); background:#161922; border:1px solid rgba(255,255,255,.06); border-radius:16px; padding:16px; box-shadow:0 12px 24px rgba(0,0,0,.35)}
+    .card h3{margin:8px 0 12px}
+    .grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px}
+    .item{background:#10131a; border:1px solid rgba(255,255,255,.06); padding:10px; border-radius:12px}
+    .item .buy{margin-top:8px; width:100%; background:#2dd4bf; color:#05241f}
+    .footer{display:flex; justify-content:space-between; align-items:center; margin-top:10px}
+    .mission{font-size:12px; color:var(--muted)}
+    .blink{animation:blink 1s step-start infinite}
+    @keyframes blink{50%{opacity:.35}}
+    .toast{position:absolute; left:50%; transform:translateX(-50%); top:50px; background:#0b3b33; color:#a7fff0; padding:8px 12px; border-radius:12px; box-shadow:0 6px 14px rgba(0,0,0,.3); display:none}
+    .tip{font-size:12px; color:var(--muted); text-align:center}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="game">
+      <canvas id="c" width="960" height="420" aria-label="Dino game canvas"></canvas>
+      <div class="hud" aria-hidden="true">
+        <div class="row">
+          <div class="tag" id="biomeTag">Desert</div>
+          <div class="tag" id="phaseTag">Day</div>
+          <div class="tag" id="missionTag">Mission: —</div>
+        </div>
+        <div class="score"><span id="score">0</span> pts · Best <span id="best">0</span> · Eggs 🥚<span id="eggs">0</span></div>
+        <div class="powerups" id="powerups"></div>
+      </div>
+      <div class="center" id="menu">
+        <div style="text-align:center; max-width:520px">
+          <h1 style="margin:0 0 6px">🦖 Dino Dash</h1>
+          <p style="margin:0 0 14px; color:var(--muted)">An enhanced endless runner with biomes, power‑ups, day/night, eggs & a cozy shop.</p>
+          <div class="btns">
+            <button class="primary" id="start">Play (Space)</button>
+            <button class="ghost" id="openShop">Shop (E)</button>
+          </div>
+          <p class="tip">Controls: Jump ⎵ / ↑ · Duck ↓ · Quick Drop ⇧ (midair) · Pause P · Shop E (between runs)</p>
+        </div>
+      </div>
+      <div class="shop" id="shop">
+        <div class="card">
+          <h3>Egg Shop</h3>
+          <div class="grid" id="shopItems"></div>
+          <div class="footer">
+            <div>Eggs: 🥚<span id="eggsShop">0</span></div>
+            <div class="btns"><button class="ghost" id="closeShop">Close</button></div>
+          </div>
+          <div class="mission">
+<strong>Daily Mission:</strong> <span id="dailyText">—</span>
+          </div>
+        </div>
+      </div>
+      <div class="toast" id="toast"></div>
+    </div>
+    <div class="tip">Pro‑tip: Biome changes every 500 pts. Power‑ups: ⭐ Super Jump · 🛡 Shield · 💨 Speed Boost.</div>
+  </div>
+
+  <script>
+  // --- Utility helpers ---
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const rand=(a,b)=>Math.random()*(b-a)+a;
+  const choice=arr=>arr[(Math.random()*arr.length)|0];
+  const now=()=>performance.now();
+  const lerp=(a,b,t)=>a+(b-a)*t;
+
+  // --- Persistence (localStorage) ---
+  const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+  const load=(k,def)=>{try{const v=JSON.parse(localStorage.getItem(k));return v??def}catch(e){return def}}
+
+  const state={
+    running:false, paused:false, gameOver:false,
+    score:0, best:load('dino.best',0), eggs:load('dino.eggs',0),
+    speed:7, ground:340, gravity:0.7, biomeIndex:0, day:1, dayTimer:0,
+    mission:null, missionDone:false,
+    cosmetics:load('dino.cosmetics',{skin:'classic', owned:{classic:true}}),
+  };
+
+  // --- Daily mission generation ---
+  function generateDaily(){
+    const today=new Date();
+    const key=`dino.mission.${today.getFullYear()}-${today.getMonth()+1}-${today.getDate()}`;
+    let m=load(key,null);
+    if(!m){
+      const types=[
+        {t:'Reach', v: [800,1000,1200,1500]},
+        {t:'Eggs', v: [5,8,10,12]},
+        {t:'PerfectJumps', v:[6,8,10]}
+      ];
+      const pick=choice(types);
+      const target=choice(pick.v);
+      m={type:pick.t, target, progress:0, done:false, key};
+      save(key,m);
+    }
+    state.mission=m; updateMissionHUD();
+  }
+
+  function updateMissionHUD(){
+    const m=state.mission; const el=document.getElementById('missionTag');
+    const dailyText=document.getElementById('dailyText');
+    if(!m){ el.textContent='Mission: —'; dailyText.textContent='—'; return; }
+    const label=(m.type==='Reach')?`Reach ${m.target}`:(m.type==='Eggs')?`Collect ${m.target} eggs`:`${m.target} perfect jumps`;
+    el.textContent=`Mission: ${label}`;
+    dailyText.textContent=`${label} · Progress ${m.progress}/${m.target} · Reward 🥚5`;
+  }
+
+  // --- Shop items ---
+  const SHOP=[
+    {id:'classic', name:'Classic Dino', cost:0, type:'skin'},
+    {id:'blue', name:'Blue Scales', cost:8, type:'skin'},
+    {id:'lava', name:'Lava Rex', cost:12, type:'skin'},
+    {id:'frost', name:'Frost Spike', cost:12, type:'skin'},
+    {id:'royal', name:'Royal Purple', cost:14, type:'skin'},
+  ];
+
+  function renderShop(){
+    const grid=document.getElementById('shopItems'); grid.innerHTML='';
+    const eggs=document.getElementById('eggsShop'); eggs.textContent=state.eggs;
+    SHOP.forEach(item=>{
+      const owned=!!state.cosmetics.owned[item.id];
+      const active=state.cosmetics.skin===item.id;
+      const div=document.createElement('div'); div.className='item';
+      div.innerHTML=`<div style="height:70px;display:flex;align-items:center;justify-content:center;font-size:28px">🦖</div>
+        <div style="font-weight:700">${item.name}</div>
+        <div style="font-size:12px;color:var(--muted)">${owned? (active? 'Equipped' : 'Owned') : `Cost 🥚${item.cost}`}</div>`;
+      const btn=document.createElement('button'); btn.className='buy';
+      btn.textContent= owned ? (active? 'Using' : 'Equip') : 'Buy';
+      btn.disabled=owned && active;
+      btn.onclick=()=>{
+        if(!owned){
+          if(state.eggs>=item.cost){
+            state.eggs-=item.cost; state.cosmetics.owned[item.id]=true; save('dino.eggs',state.eggs); toast(`Bought ${item.name}!`);
+          } else { toast('Not enough eggs.'); return; }
+        }
+        state.cosmetics.skin=item.id; save('dino.cosmetics',state.cosmetics); renderShop();
+      }
+      div.appendChild(btn); grid.appendChild(div);
+    })
+  }
+
+  function openShop(){document.getElementById('shop').style.display='flex'; renderShop();}
+  function closeShop(){document.getElementById('shop').style.display='none';}
+
+  // --- Canvas setup ---
+  const canvas=document.getElementById('c');
+  const ctx=canvas.getContext('2d');
+  const W=canvas.width, H=canvas.height;
+
+  // --- Input ---
+  const keys={};
+  window.addEventListener('keydown',e=>{keys[e.key]=true; if(['ArrowUp',' '].includes(e.key)) e.preventDefault(); if(['ArrowDown'].includes(e.key)) e.preventDefault();});
+  window.addEventListener('keyup',e=>{keys[e.key]=false});
+
+  // --- Biomes ---
+  const BIOMES=[
+    {name:'Desert', ground:'#4b3b2b', sky:'#1f2128', deco:'#d9b48f', cactus:'#7fb069'},
+    {name:'Forest', ground:'#203020', sky:'#1a2220', deco:'#9ad3bc', cactus:'#5aa469'},
+    {name:'Volcano', ground:'#2a0f0f', sky:'#1a1414', deco:'#ff8c42', cactus:'#e63946'},
+    {name:'Ice', ground:'#1b2530', sky:'#141b22', deco:'#a8dadc', cactus:'#89c2d9'},
+  ];
+
+  // --- Entities ---
+  class Dino{
+    constructor(){
+      this.reset();
+    }
+    reset(){
+      this.x=80; this.y=state.ground; this.w=46; this.h=42; this.vy=0; this.onGround=true; this.duck=false; this.shield=0; this.superJump=0; this.boost=0; this.skin=state.cosmetics.skin;
+    }
+    jump(){
+      if(this.onGround){ this.vy=-(this.superJump>0? 17: 13); this.onGround=false; this.jumpPerfect=false; this.jumpStartY=this.y; }
+    }
+    quickDrop(){ if(!this.onGround && this.vy<0) this.vy=2; }
+    update(){
+      this.vy+=state.gravity; this.y+=this.vy;
+      if(this.y>=state.ground){ this.y=state.ground; this.vy=0; if(!this.onGround){
+          // perfect jump check
+          const diff=Math.abs(this.jumpStartY - this.y);
+          if(diff>38 && diff<48){ // rough window
+            missionProgress('PerfectJumps',1);
+            toast('Perfect jump! +🥚1');
+            state.eggs+=1; save('dino.eggs',state.eggs);
+          }
+        }
+        this.onGround=true; }
+      if(keys['ArrowDown']) this.duck=true; else this.duck=false;
+      if(this.shield>0) this.shield-=1;
+      if(this.superJump>0) this.superJump-=1;
+      if(this.boost>0){ this.boost-=1; state.speed=lerp(state.speed, 10, .08);} else { state.speed=lerp(state.speed, 7 + Math.min(3, state.score/1500), .06); }
+    }
+    draw(){
+      // body color by skin
+      const skins={
+        classic:['#9be15d','#00e3ae'],
+        blue:['#86b6f6','#3a86ff'],
+        lava:['#ff9f1c','#ff4040'],
+        frost:['#cdeffd','#8ecae6'],
+        royal:['#cdb4db','#9d4edd']
+      };
+      const [c1,c2]=skins[this.skin]||skins.classic;
+      const y=this.y; const h=this.duck?28:this.h; const wob=Math.sin(now()/90)*1.5;
+      // shadow
+      ctx.fillStyle='rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(this.x+18,H-50,26,6,0,0,Math.PI*2); ctx.fill();
+      // body
+      ctx.fillStyle=c1; ctx.fillRect(this.x,y-h,40,h);
+      // head
+      ctx.fillStyle=c2; ctx.fillRect(this.x+28,y-h-18,24,24);
+      // eye
+      ctx.fillStyle='#111'; ctx.fillRect(this.x+44,y-h-6,4,4);
+      // legs (simple animation)
+      ctx.fillStyle=c2; ctx.fillRect(this.x+6,y-6,10,6); ctx.fillRect(this.x+22,y-6,10,6);
+      // spikes
+      ctx.fillStyle=c2; for(let i=0;i<4;i++){ ctx.fillRect(this.x+6+i*8,y-h-6-i*2,6,6); }
+      // shield aura
+      if(this.shield>0){ ctx.strokeStyle='rgba(94,234,212,.8)'; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(this.x+22,y-h/2,28,0,Math.PI*2); ctx.stroke(); }
+    }
+    hit(){
+      if(this.shield>0){ this.shield=0; toast('Shield saved you!'); return; }
+      endGame();
+    }
+    bounds(){ return {x:this.x, y:this.y-(this.duck?28:this.h), w:40, h:(this.duck?28:this.h)} }
+  }
+
+  class Obstacle{
+    constructor(type){
+      this.type=type; this.x=W+20; this.passed=false;
+      if(type==='cactus'){ this.y=state.ground; this.w=22; this.h=choice([30,40,55]); }
+      if(type==='rock'){ this.y=state.ground; this.w=28; this.h=18; }
+      if(type==='ptero'){ this.y=choice([state.ground-90,state.ground-140]); this.w=38; this.h=22; }
+    }
+    update(){ this.x-=state.speed; }
+    draw(){
+      const biome=BIOMES[state.biomeIndex];
+      ctx.fillStyle = (this.type==='cactus')? biome.cactus : (this.type==='rock')? '#888' : '#c0c0c0';
+      if(this.type==='cactus') ctx.fillRect(this.x, this.y-this.h, this.w, this.h);
+      if(this.type==='rock') { ctx.beginPath(); ctx.moveTo(this.x,this.y); ctx.lineTo(this.x+this.w,this.y); ctx.lineTo(this.x+this.w*0.6,this.y-this.h); ctx.closePath(); ctx.fill(); }
+      if(this.type==='ptero') {
+        ctx.fillRect(this.x,this.y-8, this.w, 4); // wings
+        ctx.fillRect(this.x+this.w-6, this.y-12, 12, 6); // head
+      }
+    }
+    bounds(){ return {x:this.x,y:this.y-this.h,w:this.w,h:this.h}; }
+  }
+
+  class Pickup{
+    constructor(kind){ this.kind=kind; this.x=W+20; this.y=state.ground-80; this.w=18; this.h=18; this.bob=rand(0,Math.PI*2);} 
+    update(){ this.x-=state.speed; this.bob+=0.08; }
+    draw(){
+      const icons={star:'⭐',shield:'🛡',boost:'💨',egg:'🥚'};
+      ctx.font='20px system-ui'; ctx.textBaseline='middle'; ctx.textAlign='center';
+      ctx.fillText(icons[this.kind]||'?', this.x+9, this.y + Math.sin(this.bob)*8);
+    }
+    bounds(){ return {x:this.x,y:this.y-9+Math.sin(this.bob)*8,w:this.w,h:this.h}; }
+  }
+
+  // --- World ---
+  const dino=new Dino();
+  let obstacles=[], pickups=[], particles=[]; let spawnT=0, pickT=0, decoT=0, quake=0;
+
+  function spawnObstacle(){
+    const kinds = ['cactus','rock','ptero'];
+    const type = Math.random()<0.6? 'cactus' : (Math.random()<0.5? 'rock':'ptero');
+    obstacles.push(new Obstacle(type));
+  }
+  function spawnPickup(){
+    const kind=choice(['star','shield','boost','egg','egg']); // eggs more frequent
+    pickups.push(new Pickup(kind));
+  }
+
+  function aabb(a,b){ return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y; }
+
+  function toast(msg){ const el=document.getElementById('toast'); el.textContent=msg; el.style.display='block'; clearTimeout(el._t); el._t=setTimeout(()=>el.style.display='none',1200); }
+
+  // --- Game flow ---
+  function startGame(){
+    state.running=true; state.gameOver=false; state.paused=false; state.score=0; state.speed=7;
+    dino.reset(); obstacles=[]; pickups=[]; particles=[]; spawnT=0; pickT=0; quake=0; document.getElementById('menu').style.display='none';
+  }
+  function endGame(){
+    state.running=false; state.gameOver=true; state.best=Math.max(state.best, Math.floor(state.score)); save('dino.best',state.best);
+    document.getElementById('menu').style.display='flex';
+  }
+
+  // --- Mission progress ---
+  function missionProgress(type,delta){ const m=state.mission; if(!m||m.done||m.type!==type) return; m.progress+=delta; if(m.progress>=m.target){ m.done=true; state.eggs+=5; save('dino.eggs',state.eggs); toast('Daily mission complete! +🥚5'); } save(m.key,m); updateMissionHUD(); }
+
+  // --- Drawing helpers ---
+  function drawParallax(){
+    const biome=BIOMES[state.biomeIndex];
+    // sky
+    ctx.fillStyle=biome.sky; ctx.fillRect(0,0,W,H);
+    // day/night tint
+    const night=state.day<0.5? (1-state.day*2) : 0; // 0..1
+    if(night>0){ ctx.fillStyle=`rgba(10,12,20,${night*0.6})`; ctx.fillRect(0,0,W,H); }
+    // stars at night
+    if(night>0.15){ ctx.fillStyle='rgba(255,255,255,.6)'; for(let i=0;i<80;i++){ const x=(i*1234+now()/40)%W; const y=(i*57)%200; ctx.fillRect(x,y,1,1); } }
+    // distant mountains
+    ctx.fillStyle=biome.deco+'33'; for(let i=0;i<6;i++){ const x=(i*260 - (state.score*0.5)%260); const y=260; ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+180,y); ctx.lineTo(x+90, y-80); ctx.closePath(); ctx.fill(); }
+    // ground
+    ctx.fillStyle=biome.ground; ctx.fillRect(0,state.ground+2,W,H-state.ground);
+    // ground lines for motion
+    ctx.fillStyle='#00000022'; for(let i=0;i<20;i++){ const x=(i*60 - (state.score*2)%60); ctx.fillRect(x,state.ground+8,30,2); }
+  }
+
+  function drawHUD(){
+    document.getElementById('score').textContent = Math.floor(state.score);
+    document.getElementById('best').textContent = state.best;
+    document.getElementById('eggs').textContent = state.eggs;
+    document.getElementById('biomeTag').textContent = BIOMES[state.biomeIndex].name;
+    document.getElementById('phaseTag').textContent = state.day>0.5? 'Day' : 'Night';
+    const p=document.getElementById('powerups'); p.innerHTML='';
+    if(dino.superJump>0) p.innerHTML+=`<div class="pu">⭐ ${Math.ceil(dino.superJump/60)}s</div>`;
+    if(dino.shield>0) p.innerHTML+=`<div class="pu">🛡 ${Math.ceil(dino.shield/60)}s</div>`;
+    if(dino.boost>0) p.innerHTML+=`<div class="pu">💨 ${Math.ceil(dino.boost/60)}s</div>`;
+  }
+
+  // --- Main loop ---
+  let last=now();
+  function loop(){
+    requestAnimationFrame(loop);
+    const t=now(); const dt=(t-last)/16.67; last=t; if(state.paused) return;
+
+    if(state.running){
+      state.score+= state.speed*0.6*dt;
+      // biome swap
+      const idx = Math.floor(state.score/500)%BIOMES.length; state.biomeIndex=idx;
+      // day-night cycle
+      state.dayTimer+=dt; const cycle=600; // ~10s per half
+      state.day = (Math.sin(state.dayTimer/cycle*Math.PI)+1)/2;
+      // spawns
+      spawnT-=dt; if(spawnT<=0){ spawnObstacle(); spawnT= clamp(40 - state.score/120, 18, 40); }
+      pickT-=dt; if(pickT<=0){ spawnPickup(); pickT=rand(180,260)/ (1+state.score/1500); }
+      // random meteors causing quake
+      if(Math.random()<0.0008){ quake=20; toast('Meteor shower!'); }
+
+      // updates
+      dino.update();
+      obstacles=obstacles.filter(o=>o.x>-80); obstacles.forEach(o=>o.update());
+      pickups=pickups.filter(p=>p.x>-80); pickups.forEach(p=>p.update());
+
+      // collisions
+      const db=dino.bounds();
+      obstacles.forEach(o=>{ if(aabb(db,o.bounds())) dino.hit(); if(!o.passed && o.x+o.w<dino.x){ o.passed=true; state.score+=5; }});
+      pickups.forEach((p,i)=>{
+        if(aabb(db,p.bounds())){
+          if(p.kind==='star'){ dino.superJump=600; toast('Super Jump!'); }
+          if(p.kind==='shield'){ dino.shield=600; toast('Shield up!'); }
+          if(p.kind==='boost'){ dino.boost=360; toast('Speed boost!'); }
+          if(p.kind==='egg'){ state.eggs+=1; missionProgress('Eggs',1); save('dino.eggs',state.eggs); }
+          pickups.splice(i,1);
+        }
+      });
+
+      if(quake>0) quake-=1;
+    }
+
+    // draw
+    ctx.save(); if(quake>0) ctx.translate(rand(-2,2), rand(-2,2));
+    drawParallax();
+    obstacles.forEach(o=>o.draw());
+    pickups.forEach(p=>p.draw());
+    dino.draw();
+    ctx.restore();
+
+    drawHUD();
+  }
+
+  // --- Controls ---
+  document.getElementById('start').onclick=()=>startGame();
+  document.getElementById('openShop').onclick=()=>openShop();
+  document.getElementById('closeShop').onclick=()=>closeShop();
+
+  window.addEventListener('keydown',e=>{
+    if(e.key==='p' || e.key==='P'){ state.paused=!state.paused; toast(state.paused?'Paused':'Resumed'); }
+    if(e.key==='e' || e.key==='E'){ if(!state.running) openShop(); }
+    if(e.key===' '||e.key==='ArrowUp'){ if(state.running){ dino.jump(); } else { startGame(); } }
+    if(e.key==='ArrowDown'){ if(state.running && dino.onGround) dino.duck=true; }
+    if(e.key==='Shift'){ dino.quickDrop(); }
+  });
+  window.addEventListener('keyup',e=>{ if(e.key==='ArrowDown') dino.duck=false; });
+
+  // mobile tap
+  canvas.addEventListener('pointerdown',()=>{ state.running? dino.jump(): startGame(); });
+
+  // Init
+  generateDaily();
+  loop();
+  </script>
+</body>
+</html>
